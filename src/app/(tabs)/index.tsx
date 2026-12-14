@@ -1,10 +1,11 @@
 import { useFocusEffect } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useState } from 'react';
-import { Alert, FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import ReporteItem from '@/components/ReporteItem';
 import { Colores } from '@/constants/colores';
+import { useSesion } from '@/context/SesionContext';
 import {
   CATEGORIAS,
   cambiarEstado,
@@ -18,44 +19,45 @@ import {
   type Reporte,
 } from '@/db/reportes';
 import { obtenerPerfil } from '@/storage/perfil';
+import { confirmar } from '@/utils/confirmar';
 
 export default function ReportesScreen() {
   const db = useSQLiteContext();
+  const { usuario } = useSesion();
+  const usuarioId = usuario?.id ?? -1;
 
-  // Formulario
   const [titulo, setTitulo] = useState('');
   const [categoria, setCategoria] = useState<Categoria | null>(null);
   const [barrio, setBarrio] = useState('');
   const [mensajeError, setMensajeError] = useState('');
 
-  // Lista y filtro
   const [reportes, setReportes] = useState<Reporte[]>([]);
   const [pendientes, setPendientes] = useState(0);
   const [filtro, setFiltro] = useState<Categoria | null>(null);
 
-  // Lee de SQLite según el filtro activo
   const cargar = useCallback(async () => {
+    if (usuarioId < 0) return;
     const lista = filtro
-      ? await listarReportesPorCategoria(db, filtro)
-      : await listarReportes(db);
+      ? await listarReportesPorCategoria(db, usuarioId, filtro)
+      : await listarReportes(db, usuarioId);
     setReportes(lista);
-    setPendientes(await contarPendientes(db));
-  }, [db, filtro]);
+    setPendientes(await contarPendientes(db, usuarioId));
+  }, [db, usuarioId, filtro]);
 
-  // Se ejecuta cada vez que la pantalla gana foco y cuando cambia el filtro
   useFocusEffect(
     useCallback(() => {
       cargar();
     }, [cargar])
   );
 
-  // Precarga el barrio del perfil cada vez que se vuelve a esta pestaña
+  // Precarga el barrio del perfil del usuario
   useFocusEffect(
     useCallback(() => {
-      obtenerPerfil().then((p) => {
+      if (usuarioId < 0) return;
+      obtenerPerfil(usuarioId).then((p) => {
         if (p.barrio.trim() !== '') setBarrio(p.barrio);
       });
-    }, [])
+    }, [usuarioId])
   );
 
   async function guardar() {
@@ -66,29 +68,22 @@ export default function ReportesScreen() {
       return;
     }
     setMensajeError('');
-    await crearReporte(db, datos); // 1. guardar en el disco
+    await crearReporte(db, usuarioId, datos); // 1. guardar en el disco
     setTitulo('');
     setCategoria(null);
     await cargar(); // 2. refrescar el estado
   }
 
   async function alternar(r: Reporte) {
-    await cambiarEstado(db, r.id, !r.resuelto);
+    await cambiarEstado(db, usuarioId, r.id, !r.resuelto);
     await cargar();
   }
 
   function confirmarEliminar(r: Reporte) {
-    Alert.alert('Eliminar reporte', `¿Eliminar "${r.titulo}"?`, [
-      { text: 'Cancelar', style: 'cancel' },
-      {
-        text: 'Eliminar',
-        style: 'destructive',
-        onPress: async () => {
-          await eliminarReporte(db, r.id);
-          await cargar();
-        },
-      },
-    ]);
+    confirmar('Eliminar reporte', `¿Eliminar "${r.titulo}"?`, 'Eliminar', async () => {
+      await eliminarReporte(db, usuarioId, r.id);
+      await cargar();
+    });
   }
 
   const encabezado = (
@@ -102,7 +97,6 @@ export default function ReportesScreen() {
         placeholder="Título del reporte"
         placeholderTextColor={Colores.textoSuave}
       />
-
       <TextInput
         style={estilos.input}
         value={barrio}
@@ -133,13 +127,8 @@ export default function ReportesScreen() {
 
       <Text style={estilos.seccion}>Filtrar por categoría</Text>
       <View style={estilos.fila}>
-        <Pressable
-          style={[estilos.chip, filtro === null && estilos.chipActivo]}
-          onPress={() => setFiltro(null)}
-        >
-          <Text style={[estilos.textoChip, filtro === null && estilos.textoChipActivo]}>
-            Todas
-          </Text>
+        <Pressable style={[estilos.chip, filtro === null && estilos.chipActivo]} onPress={() => setFiltro(null)}>
+          <Text style={[estilos.textoChip, filtro === null && estilos.textoChipActivo]}>Todas</Text>
         </Pressable>
         {CATEGORIAS.map((c) => (
           <Pressable

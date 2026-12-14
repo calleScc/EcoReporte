@@ -1,76 +1,94 @@
-# EcoReporte Cuenca V1
+## Diagramas del flujo de autenticación
 
-App móvil hecha con Expo y React Native para reportar problemas ambientales en Cuenca. **Reto elegido:** filtro por categoría con `WHERE categoria = ?`.
+Para que cada flujo se lea bien, se divide en cuatro diagramas: apertura de la app, registro, inicio de sesión y cierre de sesión.
 
-## 1. Qué guarda la app, dónde y por qué
+**Leyenda**
 
-| Dato | Dónde | Por qué |
-|------|-------|---------|
-| Perfil (nombre, barrio, correo) | AsyncStorage | Son pocos datos en un solo objeto. Solo se leen y se escriben, sin búsquedas (React Native Async Storage, s. f.). |
-| Reportes ambientales | SQLite | Son muchos registros que se ordenan, cuentan y filtran con consultas SQL (Expo, s. f.; SQLite, s. f.). |
-
-## 2. Código de guardado explicado
-
-```ts
-export async function crearReporte(db: SQLiteDatabase, datos: NuevoReporte) {
-  const error = validarReporte(datos);
-  if (error) throw new Error(error);
-  const resultado = await db.runAsync(
-    'INSERT INTO reportes (titulo, categoria, barrio, creado_en) VALUES (?, ?, ?, ?)',
-    datos.titulo.trim(), datos.categoria, datos.barrio.trim(),
-    new Date().toISOString()
-  );
-  return resultado.lastInsertRowId;
-}
+```mermaid
+flowchart LR
+    classDef seg fill:#dcfce7,stroke:#16a34a,stroke-width:2px,color:#14532d
+    classDef err fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#7f1d1d
+    classDef pant fill:#ede9fe,stroke:#2B1B4A,stroke-width:2px,color:#2B1B4A
+    L1["🔒 Paso de seguridad"]:::seg
+    L2["Error o rechazo"]:::err
+    L3{"Decisión"}
+    L4(["Pantalla"]):::pant
 ```
 
-- `async function crearReporte`: guarda un reporte; es `async` porque escribir en el disco toma tiempo.
-- `validarReporte(datos)`: revisa que título, categoría y barrio sean válidos.
-- `if (error) throw ...`: si hay error, no guarda nada.
-- `db.runAsync('INSERT ... (?, ?, ?, ?)')`: inserta la fila. Los `?` separan el SQL de los valores, lo que evita la inyección SQL.
-- `trim()` y `datos.categoria`: son los valores de cada `?`, en orden.
-- `new Date().toISOString()`: guarda la fecha y hora de creación.
-- `return lastInsertRowId`: devuelve el id del reporte nuevo.
+### 1. Abrir la app
 
-**Mi reto:** `listarReportesPorCategoria` (en `src/db/reportes.ts`) usa `SELECT * FROM reportes WHERE categoria = ?`. Al tocar un chip, la pantalla cambia el filtro y vuelve a leer SQLite con esa función.
+```mermaid
+flowchart LR
+    classDef seg fill:#dcfce7,stroke:#16a34a,stroke-width:2px,color:#14532d
+    classDef pant fill:#ede9fe,stroke:#2B1B4A,stroke-width:2px,color:#2B1B4A
+    classDef ini fill:#2B1B4A,stroke:#2B1B4A,color:#ffffff
 
-## 3. Capturas
+    A1(["Abrir la app"]):::ini --> A2["🔒 Leer token de SecureStore"]:::seg --> A3{"¿Hay token?"}
+    A3 -- "No" --> LOGIN(["Pantalla de login"]):::pant
+    A3 -- "Sí" --> A4{"¿Sigue vigente en la tabla sesiones?"}
+    A4 -- "Sí" --> TABS(["Pestañas: Reportes y Mi perfil"]):::pant
+    A4 -- "No" --> A5["🔒 Borrar token vencido"]:::seg --> LOGIN
+```
 
-**Perfil guardado**
+### 2. Registro
 
-![Perfil guardado](capturas/perfil.png)
+```mermaid
+flowchart TD
+    classDef seg fill:#dcfce7,stroke:#16a34a,stroke-width:2px,color:#14532d
+    classDef err fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#7f1d1d
+    classDef pant fill:#ede9fe,stroke:#2B1B4A,stroke-width:2px,color:#2B1B4A
 
-**Lista de reportes con filtro**
+    R0(["Pantalla de registro"]):::pant --> R1["Escribir nombre, correo, barrio y contraseña"]
+    R1 --> R2{"¿Nombre válido?"}
+    R2 -- "No" --> RE1["Mostrar error del campo"]:::err
+    R2 -- "Sí" --> R3{"¿Correo válido?"}
+    R3 -- "No" --> RE1
+    R3 -- "Sí" --> R4{"¿Contraseña válida y confirmada?"}
+    R4 -- "No" --> RE1
+    R4 -- "Sí" --> R5{"¿Correo ya registrado?"}
+    R5 -- "Sí" --> RE2["Ese correo ya está registrado"]:::err
+    R5 -- "No" --> R6["🔒 Generar sal y calcular hash"]:::seg
+    R6 --> R7["🔒 Guardar usuario: hash y sal, nunca la contraseña"]:::seg
+    R7 --> R8["🔒 Crear token y guardarlo en sesiones y SecureStore"]:::seg
+    R8 --> TABS(["Pestañas: Reportes y Mi perfil"]):::pant
+    RE1 --> R1
+    RE2 --> R1
+```
 
-![Lista de reportes](capturas/lista.png)
+### 3. Inicio de sesión
 
-**App cerrada y reabierta (los datos siguen ahí)**
+```mermaid
+flowchart TD
+    classDef seg fill:#dcfce7,stroke:#16a34a,stroke-width:2px,color:#14532d
+    classDef err fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#7f1d1d
+    classDef pant fill:#ede9fe,stroke:#2B1B4A,stroke-width:2px,color:#2B1B4A
 
-![App reabierta](capturas/lista%20despues%20de%20cerrar.png)
+    L0(["Pantalla de login"]):::pant --> L1{"¿Correo y contraseña con formato válido?"}
+    L1 -- "No" --> LE1["Pedir correo válido y contraseña"]:::err
+    L1 -- "Sí" --> L2{"¿Login bloqueado?"}
+    L2 -- "Sí" --> LE2["Demasiados intentos, espera 30 s"]:::err
+    L2 -- "No" --> L3["🔒 Buscar usuario, calcular hash con su sal y comparar"]:::seg
+    L3 --> L4{"¿Credenciales correctas?"}
+    L4 -- "Sí" --> L5["🔒 Crear token y guardarlo en sesiones y SecureStore"]:::seg
+    L5 --> TABS(["Pestañas: Reportes y Mi perfil"]):::pant
+    L4 -- "No" --> L6["🔒 Sumar 1 intento fallido"]:::seg
+    L6 --> L7{"¿Llegó a 3 intentos?"}
+    L7 -- "Sí" --> L8["🔒 Bloquear el login 30 s"]:::seg --> LE2
+    L7 -- "No" --> LE3["🔒 Mensaje genérico: Correo o contraseña incorrectos"]:::err
+    LE1 --> L0
+    LE2 --> L0
+    LE3 --> L0
+```
 
-## 4. Utilidad de la persistencia local en Cuenca
+### 4. Cierre de sesión
 
-En zonas rurales de Azuay y sectores de montaña la señal de internet no siempre es estable. Con persistencia local, un reporte ambiental (basura, fuga de agua) se guarda en el teléfono al instante y no se pierde si se cierra la app o falla la red. Además, la app abre más rápido porque lee del propio dispositivo, y los datos personales quedan en el teléfono. A futuro, los reportes podrían sincronizarse con un servidor municipal cuando haya conexión.
+```mermaid
+flowchart LR
+    classDef seg fill:#dcfce7,stroke:#16a34a,stroke-width:2px,color:#14532d
+    classDef pant fill:#ede9fe,stroke:#2B1B4A,stroke-width:2px,color:#2B1B4A
 
-## 5. Declaración de IA
-
-Use Claude para entender la guía, obtener el código de las pantallas y del filtro, y resolver errores de Expo Go. Yo creé los archivos, probé la app en mi celular, corregí los errores, tomé las capturas, comprobé que los datos persisten al cerrar la app y redacté este informe.
-
-## 6. Trazabilidad
-
-| N.º | Prompt que escribiste | Qué respondió la IA | Qué verifiqué o cambié |
-|-----|-----------------------|---------------------|------------------------|
-| 1 | Pegué el enunciado de la tarea | Propuso el reto del filtro y organizó las partes A, B y C | Elegí el reto 1 |
-| 2 | Pegué la guía y pedí paso a paso con códigos | Dio el código de las pantallas y del filtro | Creé los archivos y los comparé con las diapositivas |
-| 3 | Pregunté cómo probar en mi iPhone | Explicó Expo Go, QR y pruebas | Instalé Expo Go y probé |
-| 4 | Pegué errores de login y archivos faltantes | Indicó `npx expo login` y crear `colores.ts` | Inicié sesión y creé el archivo |
-| 5 | Pegué errores de `SQLiteProvider` y `undefined` | Indicó corregir `_layout.tsx`, `reportes.ts` y `perfil.ts` | Pegué el código completo y la app abrió |
-| 6 | Pedí el README resumido | Entregó este informe | Tomé las capturas y reescribí con mis palabras |
-
-## Referencias
-
-Expo. (s. f.). *SQLite*. Expo Documentation. https://docs.expo.dev/versions/latest/sdk/sqlite/
-
-React Native Async Storage. (s. f.). *Introduction*. https://react-native-async-storage.github.io/async-storage/
-
-SQLite. (s. f.). *SQL as understood by SQLite*. https://www.sqlite.org/lang.html
+    T(["Pestañas: Reportes y Mi perfil"]):::pant -- "Toca Cerrar sesión" --> D1["🔒 Eliminar el token de la tabla sesiones"]:::seg
+    D1 --> D2["🔒 Borrar el token de SecureStore"]:::seg
+    D2 --> D3["Quitar al usuario de la memoria"]
+    D3 --> LOGIN(["Pantalla de login"]):::pant
+```

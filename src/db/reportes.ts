@@ -9,7 +9,6 @@ export const CATEGORIAS: { valor: Categoria; etiqueta: string; icono: string }[]
   { valor: 'otro', etiqueta: 'Otro', icono: '📌' },
 ];
 
-// Así llega una fila desde SQLite (resuelto es 0 o 1)
 type FilaReporte = {
   id: number;
   titulo: string;
@@ -17,16 +16,15 @@ type FilaReporte = {
   barrio: string;
   resuelto: number;
   creado_en: string;
+  usuario_id: number | null;
 };
 
-// Así la usa la app (resuelto es boolean)
 export type Reporte = Omit<FilaReporte, 'resuelto'> & { resuelto: boolean };
 
 export type NuevoReporte = { titulo: string; categoria: Categoria; barrio: string };
 
 const aReporte = (f: FilaReporte): Reporte => ({ ...f, resuelto: f.resuelto === 1 });
 
-/** Devuelve un mensaje de error o null si los datos son válidos. */
 export function validarReporte(datos: NuevoReporte): string | null {
   if (datos.titulo.trim().length < 5) return 'El título debe tener al menos 5 caracteres.';
   if (!CATEGORIAS.some((c) => c.valor === datos.categoria)) return 'Elige una categoría.';
@@ -34,53 +32,68 @@ export function validarReporte(datos: NuevoReporte): string | null {
   return null;
 }
 
-// READ
-export async function listarReportes(db: SQLiteDatabase): Promise<Reporte[]> {
+// READ: solo los reportes del usuario
+export async function listarReportes(db: SQLiteDatabase, usuarioId: number): Promise<Reporte[]> {
   const filas = await db.getAllAsync<FilaReporte>(
-    'SELECT * FROM reportes ORDER BY resuelto ASC, id DESC'
+    'SELECT * FROM reportes WHERE usuario_id = ? ORDER BY resuelto ASC, id DESC',
+    usuarioId
   );
   return filas.map(aReporte);
 }
 
-// READ con filtro (reto 1): consulta con parámetro ?
+// READ con filtro (mi reto): categoría + dueño
 export async function listarReportesPorCategoria(
   db: SQLiteDatabase,
+  usuarioId: number,
   categoria: Categoria
 ): Promise<Reporte[]> {
   const filas = await db.getAllAsync<FilaReporte>(
-    'SELECT * FROM reportes WHERE categoria = ? ORDER BY resuelto ASC, id DESC',
+    'SELECT * FROM reportes WHERE usuario_id = ? AND categoria = ? ORDER BY resuelto ASC, id DESC',
+    usuarioId,
     categoria
   );
   return filas.map(aReporte);
 }
 
-// CREATE (¡siempre con parámetros ?, nunca concatenando texto!)
-export async function crearReporte(db: SQLiteDatabase, datos: NuevoReporte): Promise<number> {
+// CREATE
+export async function crearReporte(db: SQLiteDatabase, usuarioId: number, datos: NuevoReporte): Promise<number> {
   const error = validarReporte(datos);
   if (error) throw new Error(error);
   const resultado = await db.runAsync(
-    'INSERT INTO reportes (titulo, categoria, barrio, creado_en) VALUES (?, ?, ?, ?)',
+    'INSERT INTO reportes (titulo, categoria, barrio, creado_en, usuario_id) VALUES (?, ?, ?, ?, ?)',
     datos.titulo.trim(),
     datos.categoria,
     datos.barrio.trim(),
-    new Date().toISOString()
+    new Date().toISOString(),
+    usuarioId
   );
   return resultado.lastInsertRowId;
 }
 
-// UPDATE
-export async function cambiarEstado(db: SQLiteDatabase, id: number, resuelto: boolean): Promise<void> {
-  await db.runAsync('UPDATE reportes SET resuelto = ? WHERE id = ?', resuelto ? 1 : 0, id);
+// UPDATE: solo el dueño
+export async function cambiarEstado(
+  db: SQLiteDatabase,
+  usuarioId: number,
+  id: number,
+  resuelto: boolean
+): Promise<void> {
+  await db.runAsync(
+    'UPDATE reportes SET resuelto = ? WHERE id = ? AND usuario_id = ?',
+    resuelto ? 1 : 0,
+    id,
+    usuarioId
+  );
 }
 
-// DELETE
-export async function eliminarReporte(db: SQLiteDatabase, id: number): Promise<void> {
-  await db.runAsync('DELETE FROM reportes WHERE id = ?', id);
+// DELETE: solo el dueño
+export async function eliminarReporte(db: SQLiteDatabase, usuarioId: number, id: number): Promise<void> {
+  await db.runAsync('DELETE FROM reportes WHERE id = ? AND usuario_id = ?', id, usuarioId);
 }
 
-export async function contarPendientes(db: SQLiteDatabase): Promise<number> {
+export async function contarPendientes(db: SQLiteDatabase, usuarioId: number): Promise<number> {
   const fila = await db.getFirstAsync<{ total: number }>(
-    'SELECT COUNT(*) AS total FROM reportes WHERE resuelto = 0'
+    'SELECT COUNT(*) AS total FROM reportes WHERE resuelto = 0 AND usuario_id = ?',
+    usuarioId
   );
   return fila?.total ?? 0;
 }
