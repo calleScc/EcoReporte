@@ -17,11 +17,21 @@ type FilaReporte = {
   resuelto: number;
   creado_en: string;
   usuario_id: number | null;
+  foto_uri: string | null;
+  latitud: number | null;
+  longitud: number | null;
 };
 
 export type Reporte = Omit<FilaReporte, 'resuelto'> & { resuelto: boolean };
 
-export type NuevoReporte = { titulo: string; categoria: Categoria; barrio: string };
+export type NuevoReporte = {
+  titulo: string;
+  categoria: Categoria;
+  barrio: string;
+  fotoUri?: string | null;
+  latitud?: number | null;
+  longitud?: number | null;
+};
 
 const aReporte = (f: FilaReporte): Reporte => ({ ...f, resuelto: f.resuelto === 1 });
 
@@ -29,6 +39,9 @@ export function validarReporte(datos: NuevoReporte): string | null {
   if (datos.titulo.trim().length < 5) return 'El título debe tener al menos 5 caracteres.';
   if (!CATEGORIAS.some((c) => c.valor === datos.categoria)) return 'Elige una categoría.';
   if (datos.barrio.trim().length === 0) return 'Indica el barrio (o guárdalo en tu perfil).';
+  // La foto y la ubicación son opcionales, pero si hay ubicación debe ser válida
+  if (datos.latitud != null && (datos.latitud < -90 || datos.latitud > 90)) return 'Latitud no válida.';
+  if (datos.longitud != null && (datos.longitud < -180 || datos.longitud > 180)) return 'Longitud no válida.';
   return null;
 }
 
@@ -55,17 +68,20 @@ export async function listarReportesPorCategoria(
   return filas.map(aReporte);
 }
 
-// CREATE
+// CREATE (con foto y ubicación opcionales)
 export async function crearReporte(db: SQLiteDatabase, usuarioId: number, datos: NuevoReporte): Promise<number> {
   const error = validarReporte(datos);
   if (error) throw new Error(error);
   const resultado = await db.runAsync(
-    'INSERT INTO reportes (titulo, categoria, barrio, creado_en, usuario_id) VALUES (?, ?, ?, ?, ?)',
+    'INSERT INTO reportes (titulo, categoria, barrio, creado_en, usuario_id, foto_uri, latitud, longitud) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
     datos.titulo.trim(),
     datos.categoria,
     datos.barrio.trim(),
     new Date().toISOString(),
-    usuarioId
+    usuarioId,
+    datos.fotoUri ?? null,
+    datos.latitud ?? null,
+    datos.longitud ?? null
   );
   return resultado.lastInsertRowId;
 }

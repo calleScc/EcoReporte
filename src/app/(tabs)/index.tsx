@@ -3,6 +3,7 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import { FotoYUbicacion } from '@/components/FotoYUbicacion';
 import ReporteItem from '@/components/ReporteItem';
 import { Colores } from '@/constants/colores';
 import { useSesion } from '@/context/SesionContext';
@@ -18,6 +19,9 @@ import {
   type Categoria,
   type Reporte,
 } from '@/db/reportes';
+import { borrarFoto, guardarFotoPermanente } from '@/nativo/camara';
+import { notificarReporteGuardado } from '@/nativo/notificaciones';
+import type { Ubicacion } from '@/nativo/ubicacion';
 import { obtenerPerfil } from '@/storage/perfil';
 import { confirmar } from '@/utils/confirmar';
 
@@ -30,6 +34,10 @@ export default function ReportesScreen() {
   const [categoria, setCategoria] = useState<Categoria | null>(null);
   const [barrio, setBarrio] = useState('');
   const [mensajeError, setMensajeError] = useState('');
+
+  // Semana 9: foto y ubicación del reporte que se está escribiendo
+  const [fotoUri, setFotoUri] = useState<string | null>(null);
+  const [ubicacion, setUbicacion] = useState<Ubicacion | null>(null);
 
   const [reportes, setReportes] = useState<Reporte[]>([]);
   const [pendientes, setPendientes] = useState(0);
@@ -60,18 +68,46 @@ export default function ReportesScreen() {
     }, [usuarioId])
   );
 
+  // Cuando llega la ubicación, si el barrio está vacío usamos el que sugiere el GPS
+  function alCambiarUbicacion(u: Ubicacion | null) {
+    setUbicacion(u);
+    if (u?.barrio && barrio.trim() === '') setBarrio(u.barrio);
+  }
+
   async function guardar() {
-    const datos = { titulo, categoria: categoria as Categoria, barrio };
+    const datos = {
+      titulo,
+      categoria: categoria as Categoria,
+      barrio,
+      latitud: ubicacion?.latitud ?? null,
+      longitud: ubicacion?.longitud ?? null,
+    };
     const error = validarReporte(datos);
     if (error) {
       setMensajeError(error);
       return;
     }
     setMensajeError('');
-    await crearReporte(db, usuarioId, datos); // 1. guardar en el disco
+
+    try {
+      // 1. Copiar la foto a una carpeta permanente (la de la cámara es temporal)
+      const fotoGuardada = fotoUri ? guardarFotoPermanente(fotoUri) : null;
+      // 2. Guardar en SQLite (solo la ruta de la foto)
+      const tituloGuardado = titulo.trim();
+      await crearReporte(db, usuarioId, { ...datos, fotoUri: fotoGuardada });
+      // 3. Notificar (si no hay permiso, la app sigue igual)
+      await notificarReporteGuardado(tituloGuardado, await contarPendientes(db, usuarioId));
+    } catch (e) {
+      setMensajeError(e instanceof Error ? e.message : 'No se pudo guardar el reporte.');
+      return;
+    }
+
+    // Limpiar el formulario
     setTitulo('');
     setCategoria(null);
-    await cargar(); // 2. refrescar el estado
+    setFotoUri(null);
+    setUbicacion(null);
+    await cargar();
   }
 
   async function alternar(r: Reporte) {
@@ -82,6 +118,7 @@ export default function ReportesScreen() {
   function confirmarEliminar(r: Reporte) {
     confirmar('Eliminar reporte', `¿Eliminar "${r.titulo}"?`, 'Eliminar', async () => {
       await eliminarReporte(db, usuarioId, r.id);
+      borrarFoto(r.foto_uri); // no dejar archivos sueltos en el teléfono
       await cargar();
     });
   }
@@ -117,6 +154,16 @@ export default function ReportesScreen() {
             </Text>
           </Pressable>
         ))}
+      </View>
+
+      <View style={{ marginBottom: 10 }}>
+        <FotoYUbicacion
+          fotoUri={fotoUri}
+          onFoto={setFotoUri}
+          ubicacion={ubicacion}
+          onUbicacion={alCambiarUbicacion}
+          onError={setMensajeError}
+        />
       </View>
 
       {mensajeError !== '' && <Text style={estilos.error}>{mensajeError}</Text>}

@@ -1,7 +1,8 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Colores } from '@/constants/colores';
 import { CATEGORIAS, type Reporte } from '@/db/reportes';
+import { formatoCoordenadas } from '@/nativo/ubicacion';
 
 type Props = {
   reporte: Reporte;
@@ -11,10 +12,19 @@ type Props = {
 
 export default function ReporteItem({ reporte, onAlternar, onEliminar }: Props) {
   const icono = CATEGORIAS.find((c) => c.valor === reporte.categoria)?.icono ?? '📌';
+  const tieneUbicacion = reporte.latitud !== null && reporte.longitud !== null;
 
   return (
     <View style={[estilos.tarjeta, reporte.resuelto && estilos.resuelta]}>
       <Text style={estilos.icono}>{icono}</Text>
+
+      {reporte.foto_uri && (
+        <Image
+          source={{ uri: reporte.foto_uri }}
+          style={estilos.miniatura}
+          accessibilityLabel={`Foto del reporte ${reporte.titulo}`}
+        />
+      )}
 
       <View style={estilos.info}>
         <Text style={[estilos.titulo, reporte.resuelto && estilos.tachado]}>
@@ -23,6 +33,11 @@ export default function ReporteItem({ reporte, onAlternar, onEliminar }: Props) 
         <Text style={estilos.detalle}>
           {reporte.barrio} · {new Date(reporte.creado_en).toLocaleDateString('es-EC')}
         </Text>
+        {tieneUbicacion && (
+          <Text style={estilos.detalle}>
+            📍 {formatoCoordenadas(reporte.latitud as number, reporte.longitud as number)}
+          </Text>
+        )}
       </View>
 
       <Pressable
@@ -56,6 +71,7 @@ const estilos = StyleSheet.create({
   },
   resuelta: { opacity: 0.6 },
   icono: { fontSize: 26 },
+  miniatura: { width: 56, height: 56, borderRadius: 8, backgroundColor: Colores.borde },
   info: { flex: 1 },
   titulo: { fontSize: 16, fontWeight: '600', color: Colores.texto },
   tachado: { textDecorationLine: 'line-through', color: Colores.textoSuave },

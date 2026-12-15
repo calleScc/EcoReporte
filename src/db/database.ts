@@ -1,12 +1,19 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-const VERSION_BD = 2;
+// Versión actual del esquema. Súbela cada vez que cambies las tablas.
+const VERSION_BD = 3;
 
+/**
+ * Crea o actualiza las tablas paso a paso. Se ejecuta UNA vez al abrir la app
+ * (la llama <SQLiteProvider onInit={migrarBaseDeDatos}>).
+ * Cada bloque "if (versionActual < N)" es una migración: nunca se borra,
+ * así un teléfono con la versión 1 sube a la 2 sin perder datos.
+ */
 export async function migrarBaseDeDatos(db: SQLiteDatabase): Promise<void> {
   const fila = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
   let versionActual = fila?.user_version ?? 0;
 
-  if (versionActual >= VERSION_BD) return;
+  if (versionActual >= VERSION_BD) return; // ya está al día
 
   // Versión 1 · Semana 7: tabla de reportes
   if (versionActual < 1) {
@@ -43,6 +50,16 @@ export async function migrarBaseDeDatos(db: SQLiteDatabase): Promise<void> {
       ALTER TABLE reportes ADD COLUMN usuario_id INTEGER REFERENCES usuarios(id);
     `);
     versionActual = 2;
+  }
+
+  // Versión 3 · Semana 9: foto y ubicación de cada reporte
+  if (versionActual < 3) {
+    await db.execAsync(`
+      ALTER TABLE reportes ADD COLUMN foto_uri TEXT;
+      ALTER TABLE reportes ADD COLUMN latitud REAL;
+      ALTER TABLE reportes ADD COLUMN longitud REAL;
+    `);
+    versionActual = 3;
   }
 
   await db.execAsync(`PRAGMA user_version = ${VERSION_BD}`);
