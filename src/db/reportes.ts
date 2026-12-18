@@ -9,6 +9,7 @@ export const CATEGORIAS: { valor: Categoria; etiqueta: string; icono: string }[]
   { valor: 'otro', etiqueta: 'Otro', icono: '📌' },
 ];
 
+// Así llega una fila desde SQLite (resuelto es 0 o 1)
 type FilaReporte = {
   id: number;
   titulo: string;
@@ -16,36 +17,41 @@ type FilaReporte = {
   barrio: string;
   resuelto: number;
   creado_en: string;
-  usuario_id: number | null;
-  foto_uri: string | null;
-  latitud: number | null;
-  longitud: number | null;
+  foto_uri: string | null; // semana 9
+  latitud: number | null; // semana 9
+  longitud: number | null; // semana 9
+  remoto_id: number | null; // semana 10: id en Supabase (null = no publicado)
 };
 
+// Así la usa la app (resuelto es boolean)
 export type Reporte = Omit<FilaReporte, 'resuelto'> & { resuelto: boolean };
 
 export type NuevoReporte = {
   titulo: string;
   categoria: Categoria;
   barrio: string;
-  fotoUri?: string | null;
-  latitud?: number | null;
+  fotoUri?: string | null; // opcional: foto tomada con la cámara o elegida de la galería
+  latitud?: number | null; // opcional: ubicación GPS
   longitud?: number | null;
 };
 
 const aReporte = (f: FilaReporte): Reporte => ({ ...f, resuelto: f.resuelto === 1 });
 
+/** Devuelve un mensaje de error o null si los datos son válidos. */
 export function validarReporte(datos: NuevoReporte): string | null {
   if (datos.titulo.trim().length < 5) return 'El título debe tener al menos 5 caracteres.';
   if (!CATEGORIAS.some((c) => c.valor === datos.categoria)) return 'Elige una categoría.';
   if (datos.barrio.trim().length === 0) return 'Indica el barrio (o guárdalo en tu perfil).';
-  // La foto y la ubicación son opcionales, pero si hay ubicación debe ser válida
-  if (datos.latitud != null && (datos.latitud < -90 || datos.latitud > 90)) return 'Latitud no válida.';
-  if (datos.longitud != null && (datos.longitud < -180 || datos.longitud > 180)) return 'Longitud no válida.';
+  const tieneLat = datos.latitud != null;
+  const tieneLon = datos.longitud != null;
+  if (tieneLat !== tieneLon) return 'La ubicación está incompleta.';
+  if (tieneLat && (Math.abs(datos.latitud!) > 90 || Math.abs(datos.longitud!) > 180)) return 'La ubicación no es válida.';
   return null;
 }
 
-// READ: solo los reportes del usuario
+// READ
+// Desde la semana 8 cada consulta filtra por usuario_id:
+// un usuario solo ve y modifica SUS reportes (autorización).
 export async function listarReportes(db: SQLiteDatabase, usuarioId: number): Promise<Reporte[]> {
   const filas = await db.getAllAsync<FilaReporte>(
     'SELECT * FROM reportes WHERE usuario_id = ? ORDER BY resuelto ASC, id DESC',
@@ -54,26 +60,14 @@ export async function listarReportes(db: SQLiteDatabase, usuarioId: number): Pro
   return filas.map(aReporte);
 }
 
-// READ con filtro (mi reto): categoría + dueño
-export async function listarReportesPorCategoria(
-  db: SQLiteDatabase,
-  usuarioId: number,
-  categoria: Categoria
-): Promise<Reporte[]> {
-  const filas = await db.getAllAsync<FilaReporte>(
-    'SELECT * FROM reportes WHERE usuario_id = ? AND categoria = ? ORDER BY resuelto ASC, id DESC',
-    usuarioId,
-    categoria
-  );
-  return filas.map(aReporte);
-}
-
-// CREATE (con foto y ubicación opcionales)
+// CREATE  (¡siempre con parámetros ?, nunca concatenando texto!)
 export async function crearReporte(db: SQLiteDatabase, usuarioId: number, datos: NuevoReporte): Promise<number> {
   const error = validarReporte(datos);
   if (error) throw new Error(error);
   const resultado = await db.runAsync(
-    'INSERT INTO reportes (titulo, categoria, barrio, creado_en, usuario_id, foto_uri, latitud, longitud) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    `INSERT INTO reportes
+       (titulo, categoria, barrio, creado_en, usuario_id, foto_uri, latitud, longitud)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     datos.titulo.trim(),
     datos.categoria,
     datos.barrio.trim(),
@@ -86,13 +80,8 @@ export async function crearReporte(db: SQLiteDatabase, usuarioId: number, datos:
   return resultado.lastInsertRowId;
 }
 
-// UPDATE: solo el dueño
-export async function cambiarEstado(
-  db: SQLiteDatabase,
-  usuarioId: number,
-  id: number,
-  resuelto: boolean
-): Promise<void> {
+// UPDATE
+export async function cambiarEstado(db: SQLiteDatabase, usuarioId: number, id: number, resuelto: boolean): Promise<void> {
   await db.runAsync(
     'UPDATE reportes SET resuelto = ? WHERE id = ? AND usuario_id = ?',
     resuelto ? 1 : 0,
@@ -101,7 +90,12 @@ export async function cambiarEstado(
   );
 }
 
-// DELETE: solo el dueño
+// Semana 10: guardar el id que devolvió Supabase al publicar
+export async function marcarPublicado(db: SQLiteDatabase, usuarioId: number, id: number, remotoId: number): Promise<void> {
+  await db.runAsync('UPDATE reportes SET remoto_id = ? WHERE id = ? AND usuario_id = ?', remotoId, id, usuarioId);
+}
+
+// DELETE
 export async function eliminarReporte(db: SQLiteDatabase, usuarioId: number, id: number): Promise<void> {
   await db.runAsync('DELETE FROM reportes WHERE id = ? AND usuario_id = ?', id, usuarioId);
 }
